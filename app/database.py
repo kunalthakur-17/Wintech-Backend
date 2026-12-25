@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime
@@ -9,8 +10,28 @@ from pathlib import Path
 from typing import Any, Iterator
 
 BACKEND_ROOT = Path(__file__).resolve().parent.parent
-DB_PATH = Path(os.getenv("WINTECH_DB_PATH", BACKEND_ROOT / "wintech.db"))
-UPLOADS_DIR = Path(os.getenv("WINTECH_UPLOADS_DIR", BACKEND_ROOT / "uploads"))
+IS_VERCEL = bool(os.getenv("VERCEL")) or not os.access(BACKEND_ROOT, os.W_OK)
+SEED_UPLOADS_DIR = BACKEND_ROOT / "uploads"
+
+# Serverless / Vercel deployment directories are read-only; use /tmp automatically.
+DEFAULT_DB = Path("/tmp/wintech.db") if IS_VERCEL else (BACKEND_ROOT / "wintech.db")
+DEFAULT_UPLOADS = Path("/tmp/wintech-uploads") if IS_VERCEL else SEED_UPLOADS_DIR
+
+DB_PATH = Path(os.getenv("WINTECH_DB_PATH", DEFAULT_DB))
+UPLOADS_DIR = Path(os.getenv("WINTECH_UPLOADS_DIR", DEFAULT_UPLOADS))
+
+
+def ensure_seed_uploads() -> None:
+    UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+    if SEED_UPLOADS_DIR.exists() and UPLOADS_DIR.resolve() != SEED_UPLOADS_DIR.resolve():
+        for src in SEED_UPLOADS_DIR.iterdir():
+            if src.is_file():
+                dest = UPLOADS_DIR / src.name
+                if not dest.exists():
+                    try:
+                        shutil.copy2(src, dest)
+                    except OSError:
+                        pass
 
 
 @contextmanager
@@ -345,7 +366,7 @@ def years_active_from(founded_year: int) -> int:
 
 def init_db() -> None:
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+    ensure_seed_uploads()
 
     with get_connection() as conn:
         conn.executescript(

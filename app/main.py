@@ -7,7 +7,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from app.database import UPLOADS_DIR, init_db
+from app.database import UPLOADS_DIR, ensure_seed_uploads, init_db
 from app.routes import applications, content, media
 
 
@@ -15,6 +15,12 @@ from app.routes import applications, content, media
 async def lifespan(_: FastAPI):
     init_db()
     yield
+
+
+# Ensure DB and seed uploads are ready even in serverless environments where
+# ASGI lifespan hooks may run lazily.
+ensure_seed_uploads()
+init_db()
 
 
 app = FastAPI(
@@ -29,10 +35,13 @@ raw_origins = os.getenv(
     (
         "http://localhost:5173,http://127.0.0.1:5173,"
         "http://localhost:5174,http://127.0.0.1:5174,"
-        "http://localhost:4173,http://127.0.0.1:4173"
+        "https://wintech-website.vercel.app"
     ),
 )
-origins = [o.strip() for o in raw_origins.split(",") if o.strip()]
+origins = [o.strip().rstrip("/") for o in raw_origins.split(",") if o.strip()]
+# Always keep the deployed public website origin allowed.
+if "https://wintech-website.vercel.app" not in origins and "*" not in origins:
+    origins.append("https://wintech-website.vercel.app")
 
 app.add_middleware(
     CORSMiddleware,
@@ -42,7 +51,6 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/uploads", StaticFiles(directory=str(UPLOADS_DIR)), name="uploads")
 
 app.include_router(content.router)
