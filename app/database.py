@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import sqlite3
 from contextlib import contextmanager
@@ -13,12 +14,83 @@ BACKEND_ROOT = Path(__file__).resolve().parent.parent
 IS_VERCEL = bool(os.getenv("VERCEL")) or not os.access(BACKEND_ROOT, os.W_OK)
 SEED_UPLOADS_DIR = BACKEND_ROOT / "uploads"
 
+DATABASE_URL = (os.getenv("DATABASE_URL") or "").strip()
+USE_POSTGRES = DATABASE_URL.startswith(("postgres://", "postgresql://"))
+
 # Serverless / Vercel deployment directories are read-only; use /tmp automatically.
 DEFAULT_DB = Path("/tmp/wintech.db") if IS_VERCEL else (BACKEND_ROOT / "wintech.db")
 DEFAULT_UPLOADS = Path("/tmp/wintech-uploads") if IS_VERCEL else SEED_UPLOADS_DIR
 
 DB_PATH = Path(os.getenv("WINTECH_DB_PATH", DEFAULT_DB))
 UPLOADS_DIR = Path(os.getenv("WINTECH_UPLOADS_DIR", DEFAULT_UPLOADS))
+
+
+class _PgCursorAdapter:
+    """Wraps a psycopg cursor so existing sqlite-style `.lastrowid` & `.fetchone()` work identically."""
+
+    def __init__(self, cur: Any, lastrowid: Any = None) -> None:
+        self._cur = cur
+        self.lastrowid = lastrowid
+        self.rowcount = cur.rowcount
+
+    def fetchone(self) -> Any:
+        return self._cur.fetchone()
+
+    def fetchall(self) -> list[Any]:
+        return self._cur.fetchall()
+
+
+class _PgConnectionAdapter:
+    """Thin adapter letting existing `?` parameterized SQL run unchanged on PostgreSQL."""
+
+    def __init__(self, conn: Any) -> None:
+        self._conn = conn
+
+    @staticmethod
+    def _translate(sql: str) -> tuple[str, bool]:
+        out = sql.replace("?", "%s")
+        # Keep LIKE case-insensitive like SQLite
+        out = re.sub(r"\bLIKE\b", "ILIKE", out)
+        # Translate SQLite INSERT OR IGNORE -> Postgres ON CONFLICT DO NOTHING
+        is_ignore = False
+        if re.search(r"\bINSERT\s+OR\s+IGNORE\s+INTO\b", out, flags=re.IGNORECASE):
+            out = re.sub(r"\bINSERT\s+OR\s+IGNORE\s+INTO\b", "INSERT INTO", out, flags=re.IGNORECASE)
+            if "ON CONFLICT" not in out.upper():
+                out = out.rstrip().rstrip(";") + " ON CONFLICT DO NOTHING"
+            is_ignore = True
+
+        wants_id = (
+            not is_ignore
+            and bool(re.match(r"^\s*INSERT\s+INTO\b", out, flags=re.IGNORECASE))
+            and "RETURNING" not in out.upper()
+            and "SITE_SETTINGS" not in out.upper()
+        )
+        if wants_id:
+            out = out.rstrip().rstrip(";") + " RETURNING id"
+        return out, wants_id
+
+    def execute(self, sql: str, params: tuple[Any, ...] | list[Any] = ()) -> _PgCursorAdapter:
+        pg_sql, wants_id = self._translate(sql)
+        cur = self._conn.cursor()
+        cur.execute(pg_sql, tuple(params))
+        lastrowid = None
+        if wants_id:
+            row = cur.fetchone()
+            if row:
+                lastrowid = row["id"]
+        return _PgCursorAdapter(cur, lastrowid=lastrowid)
+
+    def executescript(self, script: str) -> None:
+        cur = self._conn.cursor()
+        for statement in script.split(";"):
+            stmt = statement.strip()
+            if not stmt:
+                continue
+            stmt = stmt.replace("INTEGER PRIMARY KEY AUTOINCREMENT", "SERIAL PRIMARY KEY")
+            cur.execute(stmt)
+
+    def commit(self) -> None:
+        self._conn.commit()
 
 
 def ensure_seed_uploads() -> None:
@@ -35,13 +107,26 @@ def ensure_seed_uploads() -> None:
 
 
 @contextmanager
-def get_connection() -> Iterator[sqlite3.Connection]:
-    conn = sqlite3.connect(DB_PATH, check_same_thread=False)
-    conn.row_factory = sqlite3.Row
-    try:
-        yield conn
-    finally:
-        conn.close()
+def get_connection() -> Iterator[Any]:
+    if USE_POSTGRES:
+        import psycopg
+        from psycopg.rows import dict_row
+
+        url = DATABASE_URL
+        if url.startswith("postgres://"):
+            url = "postgresql://" + url[len("postgres://") :]
+        conn = psycopg.connect(url, row_factory=dict_row)
+        try:
+            yield _PgConnectionAdapter(conn)
+        finally:
+            conn.close()
+    else:
+        conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+        conn.row_factory = sqlite3.Row
+        try:
+            yield conn
+        finally:
+            conn.close()
 
 
 DEFAULT_INSTITUTE: dict[str, Any] = {
@@ -364,8 +449,15 @@ def years_active_from(founded_year: int) -> int:
     return max(1, datetime.now().year - founded_year)
 
 
+def _scalar(row: Any) -> int:
+    if isinstance(row, dict):
+        return int(next(iter(row.values())))
+    return int(row[0])
+
+
 def init_db() -> None:
-    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    if not USE_POSTGRES:
+        DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     ensure_seed_uploads()
 
     with get_connection() as conn:
@@ -448,21 +540,20 @@ def init_db() -> None:
             """
         )
 
-        # Seed site settings once
         if not conn.execute("SELECT 1 FROM site_settings WHERE id = 1").fetchone():
             conn.execute(
                 "INSERT INTO site_settings (id, data_json, updated_at) VALUES (1, ?, ?)",
                 (json.dumps(DEFAULT_INSTITUTE), datetime.now().isoformat()),
             )
 
-        if conn.execute("SELECT COUNT(*) FROM reasons").fetchone()[0] == 0:
+        if _scalar(conn.execute("SELECT COUNT(*) FROM reasons").fetchone()) == 0:
             for idx, (title, detail) in enumerate(DEFAULT_REASONS, start=1):
                 conn.execute(
                     "INSERT INTO reasons (title, detail, sort_order) VALUES (?, ?, ?)",
                     (title, detail, idx),
                 )
 
-        if conn.execute("SELECT COUNT(*) FROM services").fetchone()[0] == 0:
+        if _scalar(conn.execute("SELECT COUNT(*) FROM services").fetchone()) == 0:
             for idx, s in enumerate(DEFAULT_SERVICES, start=1):
                 conn.execute(
                     """
@@ -483,7 +574,7 @@ def init_db() -> None:
                     ),
                 )
 
-        if conn.execute("SELECT COUNT(*) FROM demos").fetchone()[0] == 0:
+        if _scalar(conn.execute("SELECT COUNT(*) FROM demos").fetchone()) == 0:
             for idx, d in enumerate(DEFAULT_DEMOS, start=1):
                 conn.execute(
                     """
@@ -493,7 +584,7 @@ def init_db() -> None:
                     (d["title"], d["platform"], d["url"], d["youtube_id"], d["category"], idx),
                 )
 
-        if conn.execute("SELECT COUNT(*) FROM celebration_links").fetchone()[0] == 0:
+        if _scalar(conn.execute("SELECT COUNT(*) FROM celebration_links").fetchone()) == 0:
             for idx, c in enumerate(DEFAULT_CELEBRATION_LINKS, start=1):
                 conn.execute(
                     """
@@ -503,15 +594,14 @@ def init_db() -> None:
                     (c["title"], c["kind"], c["year_label"], c["url"], idx),
                 )
 
-        if conn.execute("SELECT COUNT(*) FROM friends").fetchone()[0] == 0:
+        if _scalar(conn.execute("SELECT COUNT(*) FROM friends").fetchone()) == 0:
             for idx, name in enumerate(DEFAULT_FRIENDS, start=1):
                 conn.execute(
                     "INSERT INTO friends (name, sort_order) VALUES (?, ?)",
                     (name, idx),
                 )
 
-        # Seed gallery photos once and auto-include any uploaded images in backend/uploads/
-        if conn.execute("SELECT COUNT(*) FROM gallery_photos").fetchone()[0] == 0:
+        if _scalar(conn.execute("SELECT COUNT(*) FROM gallery_photos").fetchone()) == 0:
             defaults = [
                 (
                     "Stage Welcome Celebration — Palampur",
@@ -535,11 +625,11 @@ def init_db() -> None:
                     (title, caption, url, order),
                 )
 
-        # Also automatically include any extra images already uploaded in backend/uploads/
-        allowed = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
-        if UPLOADS_DIR.exists():
+        # Auto-include any local uploaded images in non-Postgres mode
+        if not USE_POSTGRES and UPLOADS_DIR.exists():
+            allowed = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
             next_order = (
-                conn.execute("SELECT COALESCE(MAX(sort_order), 0) FROM gallery_photos").fetchone()[0]
+                _scalar(conn.execute("SELECT COALESCE(MAX(sort_order), 0) FROM gallery_photos").fetchone())
                 + 1
             )
             for path in sorted(UPLOADS_DIR.iterdir(), key=lambda p: p.stat().st_mtime):

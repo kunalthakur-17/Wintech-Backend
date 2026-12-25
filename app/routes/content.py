@@ -8,7 +8,7 @@ from urllib.parse import parse_qs, urlparse
 
 from fastapi import APIRouter, HTTPException
 
-from app.database import UPLOADS_DIR, get_connection, years_active_from
+from app.database import UPLOADS_DIR, _scalar, get_connection, years_active_from
 from app.schemas import (
     AdminSummaryOut,
     CelebrationLinkIn,
@@ -119,7 +119,7 @@ def create_reason(payload: ReasonIn) -> ReasonOut:
     with get_connection() as conn:
         sort_order = payload.sort_order
         if sort_order == 0:
-            max_order = conn.execute("SELECT COALESCE(MAX(sort_order), 0) FROM reasons").fetchone()[0]
+            max_order = _scalar(conn.execute("SELECT COALESCE(MAX(sort_order), 0) FROM reasons").fetchone())
             sort_order = max_order + 1
         cur = conn.execute(
             "INSERT INTO reasons (title, detail, sort_order) VALUES (?, ?, ?)",
@@ -183,7 +183,7 @@ def create_service(payload: ServiceIn) -> ServiceOut:
             raise HTTPException(status_code=409, detail="A course with that URL slug already exists.")
         sort_order = payload.sort_order
         if sort_order == 0:
-            max_order = conn.execute("SELECT COALESCE(MAX(sort_order), 0) FROM services").fetchone()[0]
+            max_order = _scalar(conn.execute("SELECT COALESCE(MAX(sort_order), 0) FROM services").fetchone())
             sort_order = max_order + 1
         cur = conn.execute(
             """
@@ -281,7 +281,7 @@ def create_demo(payload: DemoVideoIn) -> DemoVideoOut:
     with get_connection() as conn:
         sort_order = payload.sort_order
         if sort_order == 0:
-            max_order = conn.execute("SELECT COALESCE(MAX(sort_order), 0) FROM demos").fetchone()[0]
+            max_order = _scalar(conn.execute("SELECT COALESCE(MAX(sort_order), 0) FROM demos").fetchone())
             sort_order = max_order + 1
         cur = conn.execute(
             """
@@ -376,9 +376,9 @@ def create_celebration_link(payload: CelebrationLinkIn) -> CelebrationLinkOut:
     with get_connection() as conn:
         sort_order = payload.sort_order
         if sort_order == 0:
-            max_order = conn.execute(
+            max_order = _scalar(conn.execute(
                 "SELECT COALESCE(MAX(sort_order), 0) FROM celebration_links"
-            ).fetchone()[0]
+            ).fetchone())
             sort_order = max_order + 1
         cur = conn.execute(
             """
@@ -444,9 +444,9 @@ def create_friend(payload: FriendIn) -> FriendOut:
     with get_connection() as conn:
         sort_order = payload.sort_order
         if sort_order == 0:
-            max_order = conn.execute(
+            max_order = _scalar(conn.execute(
                 "SELECT COALESCE(MAX(sort_order), 0) FROM friends"
-            ).fetchone()[0]
+            ).fetchone())
             sort_order = max_order + 1
         cur = conn.execute(
             "INSERT INTO friends (name, sort_order) VALUES (?, ?)",
@@ -519,9 +519,9 @@ def create_gallery_photo(payload: GalleryPhotoIn) -> GalleryPhotoOut:
 
         sort_order = payload.sort_order
         if sort_order == 0:
-            max_order = conn.execute(
+            max_order = _scalar(conn.execute(
                 "SELECT COALESCE(MAX(sort_order), 0) FROM gallery_photos"
-            ).fetchone()[0]
+            ).fetchone())
             sort_order = max_order + 1
 
         cur = conn.execute(
@@ -580,20 +580,28 @@ def delete_gallery_photo(photo_id: int) -> None:
 @router.get("/admin/summary", response_model=AdminSummaryOut)
 def get_admin_summary() -> AdminSummaryOut:
     with get_connection() as conn:
-        app_total = conn.execute("SELECT COUNT(*) FROM applications").fetchone()[0]
-        app_pending = conn.execute(
+        app_total = _scalar(conn.execute("SELECT COUNT(*) FROM applications").fetchone())
+        app_pending = _scalar(conn.execute(
             "SELECT COUNT(*) FROM applications WHERE status = 'pending'"
-        ).fetchone()[0]
-        services_count = conn.execute("SELECT COUNT(*) FROM services").fetchone()[0]
-        reasons_count = conn.execute("SELECT COUNT(*) FROM reasons").fetchone()[0]
-        demos_count = conn.execute("SELECT COUNT(*) FROM demos").fetchone()[0]
-        celebrations_count = conn.execute("SELECT COUNT(*) FROM celebration_links").fetchone()[0]
-        friends_count = conn.execute("SELECT COUNT(*) FROM friends").fetchone()[0]
-        gallery_count = conn.execute("SELECT COUNT(*) FROM gallery_photos").fetchone()[0]
+        ).fetchone())
+        services_count = _scalar(conn.execute("SELECT COUNT(*) FROM services").fetchone())
+        reasons_count = _scalar(conn.execute("SELECT COUNT(*) FROM reasons").fetchone())
+        demos_count = _scalar(conn.execute("SELECT COUNT(*) FROM demos").fetchone())
+        celebrations_count = _scalar(conn.execute("SELECT COUNT(*) FROM celebration_links").fetchone())
+        friends_count = _scalar(conn.execute("SELECT COUNT(*) FROM friends").fetchone())
+        gallery_count = _scalar(conn.execute("SELECT COUNT(*) FROM gallery_photos").fetchone())
 
-    media_count = (
-        len([p for p in UPLOADS_DIR.iterdir() if p.is_file()]) if UPLOADS_DIR.exists() else 0
-    )
+    from app.routes.media import USE_SUPABASE_STORAGE, list_media
+
+    if USE_SUPABASE_STORAGE:
+        try:
+            media_count = len(list_media())
+        except Exception:
+            media_count = gallery_count
+    else:
+        media_count = (
+            len([p for p in UPLOADS_DIR.iterdir() if p.is_file()]) if UPLOADS_DIR.exists() else 0
+        )
     return AdminSummaryOut(
         applications_total=app_total,
         applications_pending=app_pending,
