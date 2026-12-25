@@ -1,0 +1,55 @@
+from __future__ import annotations
+
+import os
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+
+from app.database import UPLOADS_DIR, init_db
+from app.routes import applications, content, media
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    init_db()
+    yield
+
+
+app = FastAPI(
+    title="Wintech India CMS & Admissions API",
+    description="Shared FastAPI backend serving the main Wintech India website and Admin CMS.",
+    version="2.0.0",
+    lifespan=lifespan,
+)
+
+raw_origins = os.getenv(
+    "ALLOWED_ORIGINS",
+    (
+        "http://localhost:5173,http://127.0.0.1:5173,"
+        "http://localhost:5174,http://127.0.0.1:5174,"
+        "http://localhost:4173,http://127.0.0.1:4173"
+    ),
+)
+origins = [o.strip() for o in raw_origins.split(",") if o.strip()]
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=origins,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+app.mount("/uploads", StaticFiles(directory=str(UPLOADS_DIR)), name="uploads")
+
+app.include_router(content.router)
+app.include_router(applications.router)
+app.include_router(media.router)
+
+
+@app.get("/api/health", tags=["health"])
+def health_check() -> dict[str, str]:
+    return {"status": "ok", "service": "wintech-india-api", "version": "2.0.0"}

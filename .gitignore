@@ -1,0 +1,46 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+.Python
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Environment variables & secrets
+.env
+.env.*
+!.env.example
+
+# SQLite database (contains live submissions & CMS data)
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# User-uploaded media (keep original authentic seed photos)
+uploads/*
+!uploads/.gitkeep
+!uploads/wintech-logo.jpg
+!uploads/wintech-stage-event.jpg
+
+# Testing & linting
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+htmlcov/
+.coverage
+
+# Logs
+*.log
+
+# OS & Editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
