@@ -35,13 +35,18 @@ raw_origins = os.getenv(
     (
         "http://localhost:5173,http://127.0.0.1:5173,"
         "http://localhost:5174,http://127.0.0.1:5174,"
-        "https://wintech-website.vercel.app"
+        "https://wintech-website.vercel.app,"
+        "https://wintech-admin-lmqr.vercel.app"
     ),
 )
 origins = [o.strip().rstrip("/") for o in raw_origins.split(",") if o.strip()]
-# Always keep the deployed public website origin allowed.
-if "https://wintech-website.vercel.app" not in origins and "*" not in origins:
-    origins.append("https://wintech-website.vercel.app")
+# Always keep the deployed website and admin origins allowed.
+for required_origin in (
+    "https://wintech-website.vercel.app",
+    "https://wintech-admin-lmqr.vercel.app",
+):
+    if required_origin not in origins and "*" not in origins:
+        origins.append(required_origin)
 
 app.add_middleware(
     CORSMiddleware,
