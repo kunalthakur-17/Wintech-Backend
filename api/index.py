@@ -1,3 +1,4 @@
+# Vercel entry point: adds the backend folder to Python's path and exposes the FastAPI app.
 import sys
 from pathlib import Path
 

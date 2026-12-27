@@ -1,3 +1,4 @@
+# Student application routes: submit new inquiries and manage them from the Admin panel.
 from __future__ import annotations
 
 from datetime import datetime, timezone
@@ -17,6 +18,7 @@ from app.schemas import (
 router = APIRouter(prefix="/api/applications", tags=["applications"])
 
 
+# Convert a raw database row into the API response format.
 def _row_to_out(row) -> ApplicationOut:
     return ApplicationOut(
         id=row["id"],
@@ -36,6 +38,7 @@ def _row_to_out(row) -> ApplicationOut:
     )
 
 
+# Save a new student admission inquiry submitted from the website's Apply Online form.
 @router.post("", response_model=ApplicationOut, status_code=201)
 def create_application(payload: ApplicationCreate) -> ApplicationOut:
     created_at = datetime.now(timezone.utc).isoformat()
@@ -69,6 +72,7 @@ def create_application(payload: ApplicationCreate) -> ApplicationOut:
     return _row_to_out(row)
 
 
+# Return total counts grouped by status for the Admin dashboard cards.
 @router.get("/stats", response_model=ApplicationStats)
 def get_application_stats() -> ApplicationStats:
     with get_connection() as conn:
@@ -83,6 +87,7 @@ def get_application_stats() -> ApplicationStats:
     return ApplicationStats(total=total, **counts)
 
 
+# List applications with optional status, course, and search text filters.
 @router.get("", response_model=list[ApplicationOut])
 def list_applications(
     status: Optional[ApplicationStatus] = None,
@@ -121,6 +126,7 @@ def get_application(application_id: int) -> ApplicationOut:
     return _row_to_out(row)
 
 
+# Update an application's status (and optional staff notes).
 @router.patch("/{application_id}/status", response_model=ApplicationOut)
 def update_application_status(
     application_id: int, payload: ApplicationStatusUpdate
@@ -144,6 +150,7 @@ def update_application_status(
     return _row_to_out(row)
 
 
+# Permanently delete a student application by ID.
 @router.delete("/{application_id}", status_code=204)
 def delete_application(application_id: int) -> None:
     with get_connection() as conn:

@@ -1,3 +1,5 @@
+# Media routes: upload, list, and delete real photos.
+# Uses Supabase Storage when env vars are configured, otherwise saves to local uploads/.
 from __future__ import annotations
 
 import base64
@@ -31,6 +33,7 @@ SUPABASE_BUCKET = (os.getenv("SUPABASE_STORAGE_BUCKET") or "wintech-media").stri
 USE_SUPABASE_STORAGE = bool(SUPABASE_URL and SUPABASE_KEY)
 
 
+# Sanitize uploaded filenames, check image extension, and avoid overwriting existing files.
 def _safe_filename(raw_name: str, existing_names: set[str] | None = None) -> str:
     base = Path(raw_name).name
     stem = re.sub(r"[^a-zA-Z0-9_-]+", "-", Path(base).stem).strip("-").lower() or "image"
@@ -80,6 +83,7 @@ def _supabase_public_url(filename: str) -> str:
     return f"{SUPABASE_URL}/storage/v1/object/public/{SUPABASE_BUCKET}/{filename}"
 
 
+# Build a map showing where each image URL is currently used (Logo, Hero, Courses, Gallery).
 def _usage_map() -> tuple[dict[str, list[str]], dict[str, int]]:
     usage: dict[str, list[str]] = {}
     gallery_ids: dict[str, int] = {}

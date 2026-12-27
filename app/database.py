@@ -1,3 +1,5 @@
+# Database setup: uses PostgreSQL when DATABASE_URL is set, otherwise SQLite.
+# Also seeds default Wintech India content the first time the app starts.
 from __future__ import annotations
 
 import json
@@ -93,6 +95,7 @@ class _PgConnectionAdapter:
         self._conn.commit()
 
 
+# Copy the two default Wintech India photos into the active uploads folder if missing.
 def ensure_seed_uploads() -> None:
     UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
     if SEED_UPLOADS_DIR.exists() and UPLOADS_DIR.resolve() != SEED_UPLOADS_DIR.resolve():
@@ -106,6 +109,7 @@ def ensure_seed_uploads() -> None:
                         pass
 
 
+# Open a database connection (Postgres or SQLite) and always close it cleanly.
 @contextmanager
 def get_connection() -> Iterator[Any]:
     if USE_POSTGRES:
@@ -449,12 +453,14 @@ def years_active_from(founded_year: int) -> int:
     return max(1, datetime.now().year - founded_year)
 
 
+# Helper to read the first column from either a dict row (Postgres) or tuple row (SQLite).
 def _scalar(row: Any) -> int:
     if isinstance(row, dict):
         return int(next(iter(row.values())))
     return int(row[0])
 
 
+# Create all database tables if needed and fill them with starter data on first run.
 def init_db() -> None:
     if not USE_POSTGRES:
         DB_PATH.parent.mkdir(parents=True, exist_ok=True)

@@ -1,3 +1,4 @@
+# CMS routes: public GET endpoints for the website and CRUD endpoints for the Admin panel.
 from __future__ import annotations
 
 import json
@@ -31,6 +32,7 @@ from app.schemas import (
 router = APIRouter(prefix="/api", tags=["content"])
 
 
+# Pull the short video ID out of standard YouTube, youtu.be, embed, or Shorts links.
 def _extract_youtube_id(url: str, provided: Optional[str]) -> Optional[str]:
     if provided and provided.strip():
         return provided.strip()
@@ -48,6 +50,7 @@ def _extract_youtube_id(url: str, provided: Optional[str]) -> Optional[str]:
     return None
 
 
+# Convert a database row into a ServiceOut object (parses highlights JSON into a list).
 def _load_service_row(row) -> ServiceOut:
     return ServiceOut(
         id=row["id"],
